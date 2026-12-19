@@ -1,6 +1,6 @@
 # metadata-util protocol
 
-**Protocol version 1.0**
+**Protocol version 1.1**
 
 SPDX-License-Identifier: CC0-1.0
 
@@ -75,6 +75,11 @@ the file once. Only Exif keys can be set. If anything fails the request fails as
 writes through a temporary file where the format allows it, but a failed request does not
 guarantee that the file is unchanged.
 
+If the file holds an XMP packet that Exiv2 cannot decode (`xmpDamaged` of section 4.1), the write
+keeps that packet as the file holds it, byte for byte, instead of dropping it. The exceptions are a
+JPEG 2000 file, and a PNG whose packet is in a compressed chunk or in a raw profile: Exiv2 does not
+give the bytes before the first `<` of such a packet, and they are not kept.
+
 A request that does not match these shapes (a missing or non-integer `id`, an unknown `op`, a
 missing path, a malformed `set`) is answered with `error: "request"`.
 
@@ -87,15 +92,42 @@ enough to find one) and `ok`.
 
 ```json
 {"id":7,"ok":true,"width":5472,"height":3648,"exif":[ <tag>, ... ],"xmp":[ <tag>, ... ]}
+{"id":7,"ok":true,"width":5472,"height":3648,"exif":[ <tag>, ... ],"xmp":[ <tag>, ... ],"xmpDamaged":true}
 ```
 
 | Member | Type | Meaning |
 | --- | --- | --- |
 | `width`, `height` | integer | `pixelWidth()` and `pixelHeight()` of the Exiv2 image after reading its metadata. 0 where the format does not tell. |
 | `exif` | array | Every Exif datum, in the order Exiv2 iterates them. |
-| `xmp` | array | Every XMP datum, in the order Exiv2 iterates them. |
+| `xmp` | array | Every XMP datum, in the order Exiv2 iterates them. For a damaged packet, the properties recovered from it (below). |
+| `xmpDamaged` | boolean | Present, and true, only when the file holds an XMP packet that is not empty and that Exiv2 cannot decode. It is the last member. Absent for a packet that decodes (even to no tag) and for a file with no packet. A client reads an absent member as false. |
 
 Where a key appears more than once, the order is what lets a client pick the first.
+
+**Damaged XMP packet.** Exiv2 gives no tag for a packet that is not valid XML, however small the
+damage. When `xmpDamaged` is true, `xmp` holds the simple values that a tolerant scan of the packet
+finds, and the `exif` tags are those of the file as usual. A recovered tag has the members of
+section 5, with the key `Xmp.<prefix>.<name>` (the prefix the packet itself uses, not the one Exiv2
+chooses for a known namespace) and the type `XmpText`; it is the tag Exiv2 gives for the same simple
+value in a sound packet, when the packet uses the prefix Exiv2 uses. The scan:
+
+* reads the attributes of a top-level `rdf:Description` and the elements that are direct children of
+  it and hold only text, with the prefixes `xmlns`, `xml`, `rdf` and `x` left out;
+* does not read lists, nested resources or language alternatives, and leaves out a value when the
+  damage makes it unclear whether it belongs to one;
+* leaves out a value that is not valid UTF-8, that holds a character XML 1.0 does not permit, or
+  whose limits are unclear (a quote is missing, a `<` or `>` stands in it, or its closing quote is
+  followed by something other than the end of the tag or another attribute), and the properties
+  that depend on the same missing quote;
+* leaves out the value of an element whose start tag holds anything but white space and `xmlns` or
+  `xml` attributes, or whose text ends at a `</` that begins no end tag;
+* decodes the five predefined entities and numeric character references, leaves a bare `&` and any
+  other entity as text, and never expands an entity that the packet declares;
+* keeps the first value of a property that occurs more than once;
+* does not register any XML namespace, so that one file does not change how the next is read.
+
+A recovered value is the text found in a damaged file: a client that uses it as a number should
+check `ok` of section 6.
 
 ### 4.2 `write` success
 
@@ -216,6 +248,8 @@ since Exiv2 opens files with the ANSI code page; a `write` writes the result bac
 | `toString()` of a tag | 65 536 bytes (then `trunc`) |
 | Component entries `v` | at least 3, at most 64 per tag |
 | `message` of a failure | 2000 bytes |
+| Properties recovered from a damaged XMP packet | 4096 (the first ones of the packet) |
+| Response size from which no more recovered property is added | 8 MiB (8 388 608 bytes) |
 
 A client should cap the length of a response line, and treat a longer one, a line that is not
 valid JSON, or a response with an `id` it did not ask for as a broken server.
@@ -233,6 +267,11 @@ document.
   way.
 * A client implementing version `C.m` accepts a server of version `S.n` only when `S` = `C` and
   `n` >= `m`. A client checks the version once, when it starts a server, with `--version`.
+
+| Version | Change |
+| --- | --- |
+| 1.0 | The first version. |
+| 1.1 | The `read` response member `xmpDamaged`, with the properties recovered from a damaged XMP packet (section 4.1). A `write` keeps a damaged packet (section 3.2). |
 
 ## 11. Example
 

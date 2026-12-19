@@ -12,6 +12,31 @@ namespace metadatautil {
 
 namespace {
 
+// A property read from a damaged XMP packet, with the interface of the Exiv2 data that
+// writeTagImpl takes. It holds what Exiv2 holds for a simple value: the key and a text value. The
+// text is set as it is, since XmpTextValue::read treats a text that starts with "type=" as a
+// declaration and can throw.
+class RecoveredDatum {
+public:
+    explicit RecoveredDatum(const xmp_recovery::Field& field) : key_("Xmp." + field.prefix + "." + field.name) {
+        value_.value_ = field.value;
+    }
+
+    std::string key() const { return key_; }
+    size_t count() const { return value_.count(); }
+    std::string toString() const { return value_.toString(); }
+    Exiv2::TypeId typeId() const { return value_.typeId(); }
+    const char* typeName() const { return Exiv2::TypeInfo::typeName(typeId()); }
+    const Exiv2::Value& value() const { return value_; }
+    int64_t toInt64(size_t index) const { return value_.toInt64(index); }
+    float toFloat(size_t index) const { return value_.toFloat(index); }
+    Exiv2::Rational toRational(size_t index) const { return value_.toRational(index); }
+
+private:
+    std::string key_;
+    Exiv2::XmpTextValue value_;
+};
+
 struct Component {
     int64_t integer = 0;
     float real = 0.0F;
@@ -145,6 +170,15 @@ void writeTag(JsonWriter& writer, const Exiv2::Exifdatum& datum, TagDetail detai
 
 void writeTag(JsonWriter& writer, const Exiv2::Xmpdatum& datum, TagDetail detail) {
     writeTagImpl(writer, datum, detail);
+}
+
+void writeRecoveredTags(JsonWriter& writer, const std::vector<xmp_recovery::Field>& fields) {
+    for (const auto& field : fields) {
+        // The tags come last in the response: the ones that do not fit are left out
+        if (writer.text().size() > limits::MaxRecoveredResponseBytes)
+            return;
+        writeTagImpl(writer, RecoveredDatum(field), TagDetail::Full);
+    }
 }
 
 }  // namespace metadatautil

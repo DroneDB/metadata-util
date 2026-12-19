@@ -26,6 +26,12 @@ constexpr size_t MinComponentValues = 3;
 constexpr size_t MaxRequestLineBytes = 16 * 1024 * 1024;
 // Longest "message" of a failure response
 constexpr size_t MaxMessageBytes = 2000;
+// Fields read from a damaged XMP packet at most: a packet with more is cut, so that a hostile
+// file cannot make the response large
+constexpr size_t MaxRecoveredFields = 4096;
+// Size of the response, in bytes, from which no more recovered fields are added. Each field costs
+// up to a few KiB, and clients cap the length of a response line (PROTOCOL.md, section 9).
+constexpr size_t MaxRecoveredResponseBytes = 8 * 1024 * 1024;
 }  // namespace limits
 
 enum class ErrorCode { Exiv2, Open, Request };

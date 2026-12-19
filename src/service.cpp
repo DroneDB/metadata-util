@@ -7,6 +7,8 @@
 #include "exiv2_image.h"
 #include "json_writer.h"
 #include "tag_serializer.h"
+#include "xmp_packet.h"
+#include "xmp_recovery.h"
 
 namespace metadatautil {
 
@@ -64,6 +66,7 @@ Response MetadataService::read(int64_t id, const std::string& path) const {
 std::string MetadataService::readImage(const Request& request) const {
     auto image = openImage(request.path);
     image->readMetadata();
+    const bool xmpDamaged = hasDamagedXmp(*image);
 
     JsonWriter writer;
     beginResponse(writer, request.id, true);
@@ -74,9 +77,16 @@ std::string MetadataService::readImage(const Request& request) const {
         writeTag(writer, datum, TagDetail::Full);
     writer.endArray();
     writer.key("xmp").beginArray();
-    for (const auto& datum : image->xmpData())
-        writeTag(writer, datum, TagDetail::Full);
+    if (xmpDamaged) {
+        const std::string& packet = image->xmpData().xmpPacket();
+        writeRecoveredTags(writer, xmp_recovery::recoverFields(packet, limits::MaxRecoveredFields));
+    } else {
+        for (const auto& datum : image->xmpData())
+            writeTag(writer, datum, TagDetail::Full);
+    }
     writer.endArray();
+    if (xmpDamaged)
+        writer.key("xmpDamaged").boolean(true);
     writer.endObject();
     return writer.release();
 }
@@ -84,6 +94,9 @@ std::string MetadataService::readImage(const Request& request) const {
 std::string MetadataService::writeImage(const Request& request) const {
     auto image = openImage(request.path);
     image->readMetadata();
+    // Exiv2 writes the tags of the XMP packet, and a damaged packet has none: it would be dropped
+    if (hasDamagedXmp(*image))
+        keepXmpPacket(*image);
 
     Exiv2::ExifData& exifData = image->exifData();
     std::vector<std::string> keys;

@@ -44,6 +44,8 @@ add_executable(metadata-util
     src/base64.cpp
     src/exiv2_image.cpp
     src/tag_serializer.cpp
+    src/xmp_packet.cpp
+    src/xmp_recovery.cpp
     src/runtime.cpp
     src/parent_watchdog.cpp
 )
